@@ -19,7 +19,7 @@ Open /leave.php and sign in. Use **Add staff account** for each employee. Give e
 
 ## Scheduling
 
-Dates are inclusive. Monday through Saturday count as working days. Sundays and company public holidays are excluded from leave totals and department conflicts. All staff share one calendar. Only coworkers in the same department block each other. Pending requests from different people may overlap. Once one is approved, HR can decline competing requests in that department. HR should check **Review requests** in the portal. No email notifications are sent. Staff can check **My requests** for decisions.
+Dates are inclusive. Monday through Saturday count as working days. Sundays and company public holidays are excluded from leave totals and department conflicts. All staff share one calendar. Coworkers can apply for overlapping dates and HR can approve both. The HR dashboard flags same-department clashes with pending or approved requests and shows the employees and working dates in Review requests. Employees cannot duplicate their own pending or approved days. HR should check **Review requests** in the portal. No email notifications are sent. Staff can check **My requests** for decisions.
 
 There is no cancellation or account removal screen in this version. Confirm company rules and a process for corrections and staff departures before rollout.
 

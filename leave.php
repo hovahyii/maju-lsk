@@ -121,17 +121,34 @@ function settings($employee,$year){
     if ($dept==='' || strlen($dept)>60 || !preg_match('/^[0-9]{1,3}$/D',$days) || (int)$days>366)
         throw new DomainException('Enter a department and 0–366 annual leave days.');
     if(query("SELECT 1 FROM requests a JOIN requests b ON a.start<=b.end AND a.end>=b.start
-        JOIN users u ON u.id=b.owner WHERE a.owner=? AND b.owner<>a.owner AND u.department=?
+        JOIN users u ON u.id=b.owner JOIN users moving ON moving.id=a.owner
+        WHERE a.owner=? AND b.owner<>a.owner AND u.department=? AND moving.department<>u.department
         AND a.status='Approved' AND b.status='Approved' AND working_days(max(a.start,b.start,?),min(a.end,b.end))>0 AND b.end>=?", $employee,$dept,date('Y-m-d'),date('Y-m-d'))->fetchColumn())
         throw new DomainException('Department change would cause a conflict with approved leave.');
     if(!query('UPDATE users SET department=? WHERE id=?',$dept,$employee)->rowCount())
         throw new DomainException('Unknown employee.');
     query('INSERT OR REPLACE INTO allowances VALUES(?,?,?)',$employee,$year,(int)$days);
 }
-function booked($owner,$start,$end){
-    return query("SELECT 1 FROM requests r JOIN users u ON r.owner=u.id
-        WHERE r.status='Approved' AND u.department=(SELECT department FROM users WHERE id=?)
-        AND r.start<=? AND r.end>=? AND working_days(max(r.start,?),min(r.end,?))>0", $owner,$end,$start,$start,$end)->fetchColumn();
+function departmentClashes($manager, $request=null){
+    $rows=query("SELECT a.id AS pending, b.id AS other, u.name, b.status,
+        max(a.start,b.start) AS first, min(a.end,b.end) AS last
+        FROM requests a JOIN users applicant ON applicant.id=a.owner
+        JOIN users u ON u.department=applicant.department AND u.id<>a.owner
+        JOIN requests b ON b.owner=u.id AND b.start<=a.end AND b.end>=a.start
+        WHERE a.status='Pending' AND a.owner<>? AND b.status IN ('Approved','Pending')
+        AND (? IS NULL OR a.id=?) ORDER BY a.id,b.id",$manager,$request,$request);
+    $clashes=[];
+    foreach ($rows as $row) {
+        $days=workingDays($row['first'],$row['last']);
+        if (!$days) continue;
+        $from=new DateTimeImmutable($row['first']);
+        $to=new DateTimeImmutable($row['last']);
+        while (!workingDays($from->format('Y-m-d'),$from->format('Y-m-d'))) $from=$from->modify('+1 day');
+        while (!workingDays($to->format('Y-m-d'),$to->format('Y-m-d'))) $to=$to->modify('-1 day');
+        $range=$from->format('j M Y').($from==$to?'':' – '.$to->format('j M Y'));
+        $clashes[$row['pending']][$row['other']]=$row['name'].' · '.$row['status'].' · '.$range.' ('.$days.' working '.($days===1?'day':'days').')';
+    }
+    return $clashes;
 }
 if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 5) {
     $db->exec('BEGIN IMMEDIATE');
@@ -239,8 +256,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             if (!validDate($a)||!validDate($b)||$a<$today||$b<$a||!in_array($kind,$kinds,true))
                 throw new DomainException('Choose a valid leave type and date range starting today or later.');
             if (!workingDays($a,$b)) throw new DomainException('Select at least one working day.');
-            if(booked($id,$a,$b) || query("SELECT id FROM requests WHERE start<=? AND end>=? AND owner=? AND status='Pending' AND working_days(max(start,?),min(end,?))>0",$b,$a,$id,$a,$b)->fetchColumn())
-                throw new DomainException('Dates overlap approved leave in your department or your own pending request. Choose different dates.');
+            if(query("SELECT id FROM requests WHERE start<=? AND end>=? AND owner=? AND status IN ('Pending','Approved') AND working_days(max(start,?),min(end,?))>0",$b,$a,$id,$a,$b)->fetchColumn())
+                throw new DomainException('You already have pending or approved leave on these dates.');
             query('INSERT INTO requests(owner,start,end,kind,reason) VALUES(?,?,?,?,?)',$id,$a,$b,$kind,$reason);
             $month=substr($a,0,7);
             $msg='Request sent to HR.';
@@ -249,8 +266,11 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             if(!$r) throw new DomainException('This request is unavailable for review.');
             if($action==='Approved' && !workingDays($r['start'],$r['end']))
                 throw new DomainException('No working days remain in this request. Please decline it.');
-            if($action==='Approved' && booked($r['owner'],$r['start'],$r['end']))
-                throw new DomainException('These dates are now booked. Please decline the overlapping request.');
+            if($action==='Approved'){
+                $current=departmentClashes($id,$r['id'])[$r['id']]??[];
+                if ($current && field('reviewed_clashes')!==hash('sha256',serialize($current)))
+                    throw new DomainException('Department leave has changed. Check the clash warning before approving again.');
+            }
             $note=null;
             if ($action==='Declined') {
                 $text=trim(str_replace(["\r\n","\r"],"\n",field('decline_reason')));
@@ -326,6 +346,9 @@ function settingsInputs($person=[]){
 }
 ?>
 <small><?=h($me['department'])?> · <?=$year?></small><h1>Leave calendar</h1>
+<?php $clashes=$me['hr']?departmentClashes($id):[]; if($clashes): ?>
+<p role="alert"><strong>Department clash</strong> · <a href="#review"><?=count($clashes)?> pending <?=count($clashes)===1?'request overlaps':'requests overlap'?> other leave. Review now</a></p>
+<?php endif ?>
 <section><h2>My leave · <?=$year?></h2>
 <?php foreach($people as $person) if($person['id']==$id) balances($person); ?>
 <p>Monday–Saturday count as working days. Sundays and public holidays are excluded. Declined requests are excluded.</p>
@@ -352,27 +375,30 @@ for($i=1-$offset;$i<=date('t',$first);$i++){
         echo '<button disabled class="'.($holiday?'holiday':'sunday').'">'. $i.'<span>'.h($holidays[$d]??'Off').'</span></button>';
         continue;
     }
-    $blocked=false;
+    $teamAway=false;
     $names='';
     foreach($bookings as $booking){
         if($booking['start']>$d || $booking['end']<$d) continue;
-        if($booking['sameDept']) $blocked=true;
+        if($booking['sameDept']) $teamAway=true;
         $names.='<span>'.h($booking['name']).' · '.h($booking['department']).'</span>';
     }
-    echo '<button data-date="'.$d.'" class="'.($d===$today?'today ':'').($blocked?'booked':'').'" '.($d<$today||$blocked?'disabled':'').'>'.$i.$names.'</button>';
+    echo '<button data-date="'.$d.'" class="'.($d===$today?'today ':'').($teamAway?'booked':'').'" '.($d<$today?'disabled':'').'>'.$i.$names.'</button>';
 } ?>
-</div><p><i></i> Green dates are booked in your department. Gold marks public holidays.</p>
+</div><p><i></i> Green shows approved leave in your department. You can still apply. Gold marks public holidays.</p>
 
 <?php if ($official): ?><p>* Dates may change following official announcements.</p><?php elseif ($year>=2028): ?><p>* Projected lunar date. Leave totals use this date until HR updates it.</p><?php endif ?>
 </section>
 <?php foreach($me['hr']?['Review requests','My requests']:['My requests'] as $title):
 $review=$title==='Review requests';
 $rows=query('SELECT requests.*,name,department FROM requests JOIN users ON owner=users.id WHERE '.($review?"status='Pending' AND owner<>?":"owner=?").' ORDER BY id DESC',$id)->fetchAll(); ?>
-<section><h2><?=$title?></h2>
+<section id="<?=$review?'review':'mine'?>"><h2><?=$title?></h2>
 <?php if(!$rows) echo '<p>'.($review?'No requests waiting for review.':'No requests yet.').'</p>';
 foreach($rows as $r): ?>
 <div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?> – <?=date('j M Y',strtotime($r['end']))?><br><?=workingDays($r['start'],$r['end'])?> working day(s)
 <?php if ($r['reason']!==null): ?><div class="reason"><strong>Reason for leave</strong><br><?=h($r['reason'])?></div><?php endif ?>
+<?php $warnings=$review?($clashes[$r['id']]??[]):[]; if($warnings): ?>
+<div class="reason" role="alert"><strong>Same department clash</strong><?php foreach($warnings as $warning): ?><br><?=h($warning)?><?php endforeach ?></div>
+<?php endif ?>
 <?php if (!$review && $r['status']==='Declined' && $r['decline_reason']!==null): ?>
 <div class="reason"><strong>Why HR declined this request</strong><br><?=h($r['decline_reason'])?></div>
 <?php endif ?></div>
@@ -380,12 +406,13 @@ foreach($rows as $r): ?>
 <form method="post">
 <input type="hidden" name="token" value="<?=$_SESSION['token']?>">
 <input type="hidden" name="request" value="<?=$r['id']?>">
+<?php if($warnings): ?><input type="hidden" name="reviewed_clashes" value="<?=hash('sha256',serialize($warnings))?>"><?php endif ?>
 <label>Reason for declining (optional)<textarea name="decline_reason" rows="2" maxlength="1000" placeholder="Shared with the applicant only if declined"></textarea></label>
-<button name="action" value="Approved">Approve</button> <button class="light" name="action" value="Declined">Decline</button>
+<button name="action" value="Approved"><?=$warnings?'Approve despite clash':'Approve'?></button> <button class="light" name="action" value="Declined">Decline</button>
 </form>
 <?php else: ?><mark class="<?=$r['status']?>"><?=$r['status']?></mark><?php endif ?></div>
 <?php endforeach ?></section><?php endforeach ?></div>
-<aside><section><h2>Apply for leave</h2><p>Choose full days, including the end date. Only approved leave in your department blocks dates.</p>
+<aside><section><h2>Apply for leave</h2><p>Choose full days, including the end date. HR reviews requests even when a teammate is away.</p>
 <?php form('apply'); ?>
 <label>Leave type<select name="kind"><?php foreach($kinds as $k) echo "<option>$k</option>";?></select></label>
 <label>First day<input type="date" name="start" min="<?=$today?>" required></label>

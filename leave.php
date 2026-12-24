@@ -141,6 +141,14 @@ if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 5) {
     }
     $db->exec('COMMIT');
 }
+if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 6) {
+    $db->exec('BEGIN IMMEDIATE');
+    if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 6) {
+        $db->exec('ALTER TABLE requests ADD COLUMN decline_reason TEXT');
+        $db->exec('PRAGMA user_version=6');
+    }
+    $db->exec('COMMIT');
+}
 session_name('majuLeave');
 session_start(['cookie_httponly'=>true,'cookie_secure'=>PHP_SAPI!=='cli-server','cookie_samesite'=>'Strict','use_strict_mode'=>true]);
 if (time()-($_SESSION['seen']??0)>3600) $_SESSION=[];
@@ -243,7 +251,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
                 throw new DomainException('No working days remain in this request. Please decline it.');
             if($action==='Approved' && booked($r['owner'],$r['start'],$r['end']))
                 throw new DomainException('These dates are now booked. Please decline the overlapping request.');
-            query('UPDATE requests SET status=?,manager=? WHERE id=?',$action,$id,$r['id']);
+            $note=null;
+            if ($action==='Declined') {
+                $text=trim(str_replace(["\r\n","\r"],"\n",field('decline_reason')));
+                if (!preg_match('/\A.{0,1000}\z/us',$text))
+                    throw new DomainException('Keep the reason for declining within 1,000 characters.');
+                if (preg_match('/[^\p{Z}\p{C}]/u',$text)) $note=$text;
+            }
+            query('UPDATE requests SET status=?,manager=?,decline_reason=? WHERE id=?',$action,$id,$note,$r['id']);
             $month=substr($r['start'],0,7);
             $msg="Request ".strtolower($action).".";
         } else throw new DomainException('Action denied. Check your permissions or current password.');
@@ -357,9 +372,17 @@ $rows=query('SELECT requests.*,name,department FROM requests JOIN users ON owner
 <?php if(!$rows) echo '<p>'.($review?'No requests waiting for review.':'No requests yet.').'</p>';
 foreach($rows as $r): ?>
 <div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?> – <?=date('j M Y',strtotime($r['end']))?><br><?=workingDays($r['start'],$r['end'])?> working day(s)
-<?php if ($r['reason']!==null): ?><div class="reason"><strong>Reason</strong><br><?=h($r['reason'])?></div><?php endif ?></div>
+<?php if ($r['reason']!==null): ?><div class="reason"><strong>Reason for leave</strong><br><?=h($r['reason'])?></div><?php endif ?>
+<?php if (!$review && $r['status']==='Declined' && $r['decline_reason']!==null): ?>
+<div class="reason"><strong>Why HR declined this request</strong><br><?=h($r['decline_reason'])?></div>
+<?php endif ?></div>
 <?php if($review): ?>
-<form method="post"><input type="hidden" name="token" value="<?=$_SESSION['token']?>"><input type="hidden" name="request" value="<?=$r['id']?>"><button name="action" value="Approved">Approve</button> <button class="light" name="action" value="Declined">Decline</button></form>
+<form method="post">
+<input type="hidden" name="token" value="<?=$_SESSION['token']?>">
+<input type="hidden" name="request" value="<?=$r['id']?>">
+<label>Reason for declining (optional)<textarea name="decline_reason" rows="2" maxlength="1000" placeholder="Shared with the applicant only if declined"></textarea></label>
+<button name="action" value="Approved">Approve</button> <button class="light" name="action" value="Declined">Decline</button>
+</form>
 <?php else: ?><mark class="<?=$r['status']?>"><?=$r['status']?></mark><?php endif ?></div>
 <?php endforeach ?></section><?php endforeach ?></div>
 <aside><section><h2>Apply for leave</h2><p>Choose full days, including the end date. Only approved leave in your department blocks dates.</p>

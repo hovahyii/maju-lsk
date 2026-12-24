@@ -321,8 +321,12 @@ $holidays=query('SELECT day,title FROM holidays ORDER BY day')->fetchAll(PDO::FE
 $bookings=query("SELECT start,end,name,department,department=? AS sameDept FROM requests JOIN users ON users.id=owner WHERE status='Approved' AND start<=? AND end>=?",$me['department'],date('Y-m-t',$first),"$month-01")->fetchAll();
 ?>
 <?php
-$people=query("SELECT u.id,u.name,u.department,a.days FROM users u
-    LEFT JOIN allowances a ON a.employee=u.id AND a.year=?
+// Each allocation applies from its year until HR sets a newer one.
+// Usage below is always calculated independently for the displayed year.
+$people=query("SELECT u.id,u.name,u.department,a.days,a.year AS allocation_year FROM users u
+    LEFT JOIN allowances a ON a.employee=u.id AND a.year=(
+        SELECT MAX(prior.year) FROM allowances prior WHERE prior.employee=u.id AND prior.year<=?
+    )
     WHERE u.id=? OR ?='1' ORDER BY u.department,u.name",$year,$id,(string)$me['hr'])->fetchAll();
 $stats=[];
 foreach($people as $person) $stats[$person['id']]=['Annual'=>0,'Approved'=>0,'Pending'=>0];
@@ -335,11 +339,13 @@ foreach(query("SELECT owner,kind,status,start,end FROM requests WHERE status IN 
     $stats[$leave['owner']][$key]+=workingDays($from,$to);
 }
 function balances($person){
-    global $stats;
+    global $stats,$year;
     $s=$stats[$person['id']];
     $remaining=$person['days']===null?'Not set':($person['days']-$s['Annual']).' days';
     $total=$s['Approved']+$s['Pending'];
-    echo '<div class="balances"><div>Annual leave left<strong>'.$remaining.'</strong>'.$s['Annual'].' approved · '.($person['days']??'—').' allocated</div>
+    $renewal=$person['allocation_year']!==null && $person['allocation_year']<$year
+        ? '<br>Renewed from '.$person['allocation_year'].' allocation' : '';
+    echo '<div class="balances"><div>Annual leave left<strong>'.$remaining.'</strong>'.$s['Annual'].' approved · '.($person['days']??'—').' allocated'.$renewal.'</div>
     <div>Unpaid leave applied<strong>'.$total.' days</strong>'.$s['Approved'].' approved · '.$s['Pending'].' pending</div></div>';
 }
 function settingsInputs($person=[]){
@@ -347,6 +353,7 @@ function settingsInputs($person=[]){
     ?>
     <label>Department<input required name="department" list="departments" maxlength="60" value="<?=h($person['department']??'')?>"></label>
     <label>Annual allowance for <?=$year?><input name="days" type="number" min="0" max="366" required value="<?=h($person['days']??'')?>"></label>
+    <p>This allocation repeats each January until a later year's allocation takes effect.</p>
     <?php
 }
 ?>
@@ -356,6 +363,7 @@ function settingsInputs($person=[]){
 <?php endif ?>
 <section><h2>My leave · <?=$year?></h2>
 <?php foreach($people as $person) if($person['id']==$id) balances($person); ?>
+<p>Annual leave renews on 1 January. Unused days do not carry over.</p>
 <p>Monday–Saturday count as working days. Sundays and public holidays are excluded. Declined requests are excluded.</p>
 <?php if($me['hr']): ?>
 <details><summary>Team balances &amp; departments · <?=$year?></summary>

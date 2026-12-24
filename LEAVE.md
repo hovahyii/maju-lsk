@@ -27,7 +27,7 @@ There is no cancellation or account removal screen in this version. Confirm comp
 
 Existing staff start in General and managers in HR. Under Team balances & departments, assign each person a department and annual allowance for the calendar year displayed. Use consistent department names. Department changes apply across years and to existing bookings. The portal blocks changes that create current or future approved conflicts.
 
-Allowances are entered separately each year. Unconfigured balances show Not set. Approved annual days reduce the balance, which may go negative. Unpaid totals include pending and approved days only. Cross-year leave counts toward each year according to its dates. Unused days do not carry over automatically.
+On 1 January each employee receives the full amount last allocated by HR. The portal looks up the most recent allocation on or before the displayed year, including zero. A later allocation replaces it from that year onward. No scheduled reset is needed. Balances show Not set until the first allocation takes effect. Approved annual days reduce the balance, which may go negative. Unpaid totals include pending and approved days only. Cross-year leave counts toward each year according to its dates. Unused days do not carry over automatically.
 
 ## Public holidays
 

@@ -48,3 +48,7 @@ A scheduled Codex check on the project computer monitors Brunei government annou
 Deploy the entire api directory with leave.php. Enable PHP HTTPS streams (OpenSSL, a trusted CA bundle, allow_url_fopen) to reach raw.githubusercontent.com. Signed-in visits check for new revisions up to once an hour. Only the public holiday feed is retrieved. No employee information is sent. The HR panel displays the last successful feed fetch and any failure. Feed fetch time is distinct from announcement review time. If offline, the last imported schedule and local feed remain available.
 
 Each year in the JSON contains the original dates before substitution, government source URLs and a positive integer revision. Increment the revision on changes. The portal moves only Sundays to Mondays, keeps HR edits and rolls back updates that create overlapping approved absences. Run php tools/test-holidays.php with PDO SQLite to validate changes.
+
+## Half days
+
+Choose Morning (AM) or Afternoon (PM) for one working date. Each approved annual half day deducts 0.5 days. Unpaid half days count as 0.5 toward unpaid totals only. Opposite halves may be requested separately without a clash. Full days overlap both halves. Existing requests remain full days, even when their free-text reason mentions half days. Use separate applications for mixed durations.

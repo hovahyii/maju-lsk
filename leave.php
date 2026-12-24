@@ -120,6 +120,11 @@ function workingDays($start,$end){
     return $count;
 }
 $db->sqliteCreateFunction('working_days','workingDays',2);
+// Bit masks let a full day overlap either half, but AM and PM never overlap.
+const PERIODS=[1=>'Morning (AM)',2=>'Afternoon (PM)',3=>'Full day'];
+function leaveDays($start,$end,$period){
+    return workingDays($start,$end)*($period==3 ? 1 : 0.5);
+}
 function settings($employee,$year){
     $dept=trim(field('department'));
     $days=field('days');
@@ -127,7 +132,7 @@ function settings($employee,$year){
         throw new DomainException('Enter a department and 0–366 annual leave days.');
     if(query("SELECT 1 FROM requests a JOIN requests b ON a.start<=b.end AND a.end>=b.start
         JOIN users u ON u.id=b.owner JOIN users moving ON moving.id=a.owner
-        WHERE a.owner=? AND b.owner<>a.owner AND u.department=? AND moving.department<>u.department
+        WHERE a.owner=? AND b.owner<>a.owner AND u.department=? AND moving.department<>u.department AND (a.period & b.period)>0
         AND a.status='Approved' AND b.status='Approved' AND working_days(max(a.start,b.start,?),min(a.end,b.end))>0 AND b.end>=?", $employee,$dept,date('Y-m-d'),date('Y-m-d'))->fetchColumn())
         throw new DomainException('Department change would cause a conflict with approved leave.');
     if(!query('UPDATE users SET department=? WHERE id=?',$dept,$employee)->rowCount())
@@ -136,21 +141,22 @@ function settings($employee,$year){
 }
 function departmentClashes($manager, $request=null){
     $rows=query("SELECT a.id AS pending, b.id AS other, u.name, b.status,
-        max(a.start,b.start) AS first, min(a.end,b.end) AS last
+        max(a.start,b.start) AS first, min(a.end,b.end) AS last, (a.period & b.period) AS overlap
         FROM requests a JOIN users applicant ON applicant.id=a.owner
         JOIN users u ON u.department=applicant.department AND u.id<>a.owner
-        JOIN requests b ON b.owner=u.id AND b.start<=a.end AND b.end>=a.start
+        JOIN requests b ON b.owner=u.id AND b.start<=a.end AND b.end>=a.start AND (a.period & b.period)>0
         WHERE a.status='Pending' AND a.owner<>? AND b.status IN ('Approved','Pending')
         AND (? IS NULL OR a.id=?) ORDER BY a.id,b.id",$manager,$request,$request);
     $clashes=[];
     foreach ($rows as $row) {
-        $days=workingDays($row['first'],$row['last']);
+        $days=leaveDays($row['first'],$row['last'],$row['overlap']);
         if (!$days) continue;
         $from=new DateTimeImmutable($row['first']);
         $to=new DateTimeImmutable($row['last']);
         while (!workingDays($from->format('Y-m-d'),$from->format('Y-m-d'))) $from=$from->modify('+1 day');
         while (!workingDays($to->format('Y-m-d'),$to->format('Y-m-d'))) $to=$to->modify('-1 day');
         $range=$from->format('j M Y').($from==$to?'':' – '.$to->format('j M Y'));
+        if ($row['overlap']!=3) $range.=' · '.PERIODS[$row['overlap']];
         $clashes[$row['pending']][$row['other']]=$row['name'].' · '.$row['status'].' · '.$range.' ('.$days.' working '.($days===1?'day':'days').')';
     }
     return $clashes;
@@ -168,6 +174,14 @@ if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 6) {
     if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 6) {
         $db->exec('ALTER TABLE requests ADD COLUMN decline_reason TEXT');
         $db->exec('PRAGMA user_version=6');
+    }
+    $db->exec('COMMIT');
+}
+if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 7) {
+    $db->exec('BEGIN IMMEDIATE');
+    if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 7) {
+        $db->exec('ALTER TABLE requests ADD COLUMN period INTEGER NOT NULL DEFAULT 3 CHECK(period=3 OR (period IN (1,2) AND start=end))');
+        $db->exec('PRAGMA user_version=7');
     }
     $db->exec('COMMIT');
 }
@@ -250,9 +264,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
                 query('INSERT OR REPLACE INTO holidays VALUES(?,?)',$day,$title);
                 $msg=$day===$original?'Public holiday saved. Leave totals updated.':"Sunday holiday observed on Monday $day. Leave totals updated.";
             } else {
-                if(date('N',strtotime($day))!='7' && query("SELECT 1 FROM requests r JOIN users u ON u.id=r.owner
-                    WHERE r.status='Approved' AND r.start<=? AND r.end>=?
-                    GROUP BY u.department HAVING count(*)>1",$day,$day)->fetchColumn())
+                if(date('N',strtotime($day))!='7' && holidayConflict($day))
                     throw new DomainException('Removing this holiday would create overlapping approved leave.');
                 query('DELETE FROM holidays WHERE day=?',$day);
                 $msg='Holiday removed. Leave totals updated.';
@@ -261,15 +273,23 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             $month=substr($day,0,7);
         } elseif ($action==='apply'){
             $a=field('start'); $b=field('end'); $kind=field('kind');
+            $period=$_POST['period']??'3';
+            if (!in_array($period,['1','2','3'],true))
+                throw new DomainException('Choose full days, morning or afternoon.');
+            $period=(int)$period;
+            if ($period!==3) {
+                if ($b!=='' && $b!==$a) throw new DomainException('A half-day request must be for one date.');
+                $b=$a;
+            }
             $reason=trim(str_replace(["\r\n","\r"],"\n",field('reason')));
             if (!preg_match('/[^\p{Z}\p{C}]/u',$reason) || !preg_match('/\A.{1,1000}\z/us',$reason))
                 throw new DomainException('Enter a reason for leave of up to 1,000 characters.');
             if (!validDate($a)||!validDate($b)||$a<$today||$b<$a||!in_array($kind,$kinds,true))
                 throw new DomainException('Choose a valid leave type and date range starting today or later.');
             if (!workingDays($a,$b)) throw new DomainException('Select at least one working day.');
-            if(query("SELECT id FROM requests WHERE start<=? AND end>=? AND owner=? AND status IN ('Pending','Approved') AND working_days(max(start,?),min(end,?))>0",$b,$a,$id,$a,$b)->fetchColumn())
-                throw new DomainException('You already have pending or approved leave on these dates.');
-            query('INSERT INTO requests(owner,start,end,kind,reason) VALUES(?,?,?,?,?)',$id,$a,$b,$kind,$reason);
+            if(query("SELECT id FROM requests WHERE start<=? AND end>=? AND owner=? AND (period & ?)>0 AND status IN ('Pending','Approved') AND working_days(max(start,?),min(end,?))>0",$b,$a,$id,$period,$a,$b)->fetchColumn())
+                throw new DomainException('You already have pending or approved leave during this time.');
+            query('INSERT INTO requests(owner,start,end,kind,reason,period) VALUES(?,?,?,?,?,?)',$id,$a,$b,$kind,$reason,$period);
             $month=substr($a,0,7);
             $msg='Request sent to HR.';
         } elseif ($me['hr'] && in_array($action,['Approved','Declined'],true)){
@@ -311,7 +331,7 @@ function passwordInput(){
 ?>
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Staff leave · Maju LSK Group</title><link rel="stylesheet" href="leave.css?v=5"><script defer src="leave.js?v=5"></script></head>
+<title>Staff leave · Maju LSK Group</title><link rel="stylesheet" href="leave.css?v=5"><script defer src="leave.js?v=11"></script></head>
 <body><header><nav><strong>MAJU LSK <span> / &nbsp; Staff portal</span></strong>
 <?php if($me): form('logout'); ?><span><?=h($me['name'])?> · <?=$me['hr']?'HR manager':'Staff'?></span> <button class="light">Sign out</button></form><?php endif ?></nav></header>
 <main>
@@ -324,7 +344,7 @@ function passwordInput(){
 <button>Sign in</button></form><p>Contact HR for your staff account.</p></section>
 <?php else:
 $holidays=query('SELECT day,title FROM holidays ORDER BY day')->fetchAll(PDO::FETCH_KEY_PAIR);
-$bookings=query("SELECT start,end,name,department,department=? AS sameDept FROM requests JOIN users ON users.id=owner WHERE status='Approved' AND start<=? AND end>=?",$me['department'],date('Y-m-t',$first),"$month-01")->fetchAll();
+$bookings=query("SELECT start,end,period,name,department,department=? AS sameDept FROM requests JOIN users ON users.id=owner WHERE status='Approved' AND start<=? AND end>=?",$me['department'],date('Y-m-t',$first),"$month-01")->fetchAll();
 ?>
 <?php
 // Each allocation applies from its year until HR sets a newer one.
@@ -336,13 +356,13 @@ $people=query("SELECT u.id,u.name,u.department,a.days,a.year AS allocation_year 
     WHERE u.id=? OR ?='1' ORDER BY u.department,u.name",$year,$id,(string)$me['hr'])->fetchAll();
 $stats=[];
 foreach($people as $person) $stats[$person['id']]=['Annual'=>0,'Approved'=>0,'Pending'=>0];
-foreach(query("SELECT owner,kind,status,start,end FROM requests WHERE status IN ('Pending','Approved')
+foreach(query("SELECT owner,kind,status,start,end,period FROM requests WHERE status IN ('Pending','Approved')
     AND kind IN ('Annual','Unpaid') AND start<=? AND end>=? AND (owner=? OR ?='1')","$year-12-31","$year-01-01",$id,(string)$me['hr']) as $leave){
     if($leave['kind']==='Annual' && $leave['status']==='Pending') continue;
     $from=max($leave['start'],"$year-01-01");
     $to=min($leave['end'],"$year-12-31");
     $key=$leave['kind']==='Annual'?'Annual':$leave['status'];
-    $stats[$leave['owner']][$key]+=workingDays($from,$to);
+    $stats[$leave['owner']][$key]+=leaveDays($from,$to,$leave['period']);
 }
 function balances($person){
     global $stats,$year;
@@ -399,7 +419,8 @@ for($i=1-$offset;$i<=date('t',$first);$i++){
     foreach($bookings as $booking){
         if($booking['start']>$d || $booking['end']<$d) continue;
         if($booking['sameDept']) $teamAway=true;
-        $names.='<span>'.h($booking['name']).' · '.h($booking['department']).'</span>';
+        $slot=[1=>'AM · ',2=>'PM · ',3=>''][$booking['period']];
+        $names.='<span>'.$slot.h($booking['name']).' · '.h($booking['department']).'</span>';
     }
     echo '<button data-date="'.$d.'" class="'.($d===$today?'today ':'').($teamAway?'booked':'').'" '.($d<$today?'disabled':'').'>'.$i.$names.'</button>';
 } ?>
@@ -413,7 +434,7 @@ $rows=query('SELECT requests.*,name,department FROM requests JOIN users ON owner
 <section id="<?=$review?'review':'mine'?>"><h2><?=$title?></h2>
 <?php if(!$rows) echo '<p>'.($review?'No requests waiting for review.':'No requests yet.').'</p>';
 foreach($rows as $r): ?>
-<div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?> – <?=date('j M Y',strtotime($r['end']))?><br><?=workingDays($r['start'],$r['end'])?> working day(s)
+<div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?><?=$r['start']===$r['end']?' · '.PERIODS[$r['period']]:' – '.date('j M Y',strtotime($r['end']))?><br><?=leaveDays($r['start'],$r['end'],$r['period'])?> working day(s)
 <?php if ($r['reason']!==null): ?><div class="reason"><strong>Reason for leave</strong><br><?=h($r['reason'])?></div><?php endif ?>
 <?php $warnings=$review?($clashes[$r['id']]??[]):[]; if($warnings): ?>
 <div class="reason" role="alert"><strong>Same department clash</strong><?php foreach($warnings as $warning): ?><br><?=h($warning)?><?php endforeach ?></div>
@@ -431,10 +452,11 @@ foreach($rows as $r): ?>
 </form>
 <?php else: ?><mark class="<?=$r['status']?>"><?=$r['status']?></mark><?php endif ?></div>
 <?php endforeach ?></section><?php endforeach ?></div>
-<aside><section><h2>Apply for leave</h2><p>Choose full days, including the end date. HR reviews requests even when a teammate is away.</p>
+<aside><section><h2>Apply for leave</h2><p>Choose full days or half of one working day. For a mix of both, submit separate requests.</p>
 <?php form('apply'); ?>
 <label>Leave type<select name="kind"><?php foreach($kinds as $k) echo "<option>$k</option>";?></select></label>
-<label>First day<input type="date" name="start" min="<?=$today?>" required></label>
+<label>Duration<select name="period"><option value="3">Full day(s)</option><option value="1">Morning (AM) · 0.5 day</option><option value="2">Afternoon (PM) · 0.5 day</option></select></label>
+<label><span id="start-label">First day</span><input type="date" name="start" min="<?=$today?>" required></label>
 <label>Last day<input type="date" name="end" min="<?=$today?>" required></label>
 <label>Reason for leave (required)<textarea name="reason" rows="3" maxlength="1000" required aria-describedby="reason-help"></textarea></label>
 <p id="reason-help">Only you and HR can see this. A brief explanation is enough.</p>

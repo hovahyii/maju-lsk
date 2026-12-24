@@ -31,6 +31,12 @@ function officialDates(int $year, array $record): array {
     return $result;
 }
 
+function holidayConflict($day){
+    return query("SELECT 1 FROM requests r JOIN users u ON u.id=r.owner
+        WHERE r.status='Approved' AND r.start<=? AND r.end>=?
+        GROUP BY u.department HAVING sum(r.period & 1)>1 OR sum(r.period & 2)>2",$day,$day)->fetchColumn();
+}
+
 function importCalendars(string $json, array $baseline): void {
     global $db;
     $feed=json_decode($json,true,10,JSON_THROW_ON_ERROR);
@@ -57,9 +63,7 @@ function importCalendars(string $json, array $baseline): void {
                 if (isset($new[$day])) {
                     query('INSERT OR REPLACE INTO holidays VALUES(?,?)',$day,$new[$day]);
                 } else {
-                    if (query("SELECT 1 FROM requests r JOIN users u ON u.id=r.owner
-                        WHERE r.status='Approved' AND r.start<=? AND r.end>=?
-                        GROUP BY u.department HAVING count(*)>1",$day,$day)->fetchColumn())
+                    if (holidayConflict($day))
                         throw new DomainException("Approved leave overlaps on $day");
                     query('DELETE FROM holidays WHERE day=?',$day);
                 }

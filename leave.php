@@ -220,6 +220,12 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
         elseif ($action==='logout'){
             $_SESSION=[];
             session_regenerate_id(true);
+        } elseif ($action==='profile' && $me['hr']){
+            $name=trim(field('name'));
+            if (strlen($name)>80 || !preg_match('/\p{L}/u',$name) || preg_match('/\p{C}/u',$name))
+                throw new DomainException('Enter your full name using up to 80 bytes.');
+            query('UPDATE users SET name=? WHERE id=? AND hr=1',$name,$id);
+            $msg='Display name updated.';
         } elseif ($action==='staff' && $me['hr']){
             account(trim(field('name')),$login,$password);
             settings($db->lastInsertId(),$year);
@@ -447,6 +453,9 @@ $listed=true; form('removeHoliday'); ?>
 <input type="hidden" name="day" value="<?=$day?>">
 <p><strong><?=date('j M',strtotime($day))?></strong> · <?=h($title)?></p><button class="light">Remove holiday</button></form>
 <?php endforeach; if(!$listed) echo '<p>No holidays added yet.</p>'; ?></section>
+<details><summary>My display name</summary><?php form('profile'); ?>
+<label>Full name<input name="name" required maxlength="80" value="<?=h($me['name'])?>"></label>
+<button>Save display name</button></form></details>
 <details><summary>Add staff account</summary><?php form('staff'); ?>
 <label>Full name<input name="name" required></label><label>Username<input name="login" required></label><?php settingsInputs(); passwordInput(); ?><button>Create account</button></form></details><?php endif ?>
 <details><summary>Change password</summary><?php form('password'); ?><label>Current password<input type="password" name="old" required></label><?php passwordInput(); ?><button>Update password</button></form></details>

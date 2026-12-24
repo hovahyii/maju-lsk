@@ -133,6 +133,14 @@ function booked($owner,$start,$end){
         WHERE r.status='Approved' AND u.department=(SELECT department FROM users WHERE id=?)
         AND r.start<=? AND r.end>=? AND working_days(max(r.start,?),min(r.end,?))>0", $owner,$end,$start,$start,$end)->fetchColumn();
 }
+if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 5) {
+    $db->exec('BEGIN IMMEDIATE');
+    if ((int)$db->query('PRAGMA user_version')->fetchColumn() < 5) {
+        $db->exec('ALTER TABLE requests ADD COLUMN reason TEXT');
+        $db->exec('PRAGMA user_version=5');
+    }
+    $db->exec('COMMIT');
+}
 session_name('majuLeave');
 session_start(['cookie_httponly'=>true,'cookie_secure'=>PHP_SAPI!=='cli-server','cookie_samesite'=>'Strict','use_strict_mode'=>true]);
 if (time()-($_SESSION['seen']??0)>3600) $_SESSION=[];
@@ -217,12 +225,15 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             $month=substr($day,0,7);
         } elseif ($action==='apply'){
             $a=field('start'); $b=field('end'); $kind=field('kind');
+            $reason=trim(str_replace(["\r\n","\r"],"\n",field('reason')));
+            if (!preg_match('/[^\p{Z}\p{C}]/u',$reason) || !preg_match('/\A.{1,1000}\z/us',$reason))
+                throw new DomainException('Enter a reason for leave of up to 1,000 characters.');
             if (!validDate($a)||!validDate($b)||$a<$today||$b<$a||!in_array($kind,$kinds,true))
                 throw new DomainException('Choose a valid leave type and date range starting today or later.');
             if (!workingDays($a,$b)) throw new DomainException('Select at least one working day.');
             if(booked($id,$a,$b) || query("SELECT id FROM requests WHERE start<=? AND end>=? AND owner=? AND status='Pending' AND working_days(max(start,?),min(end,?))>0",$b,$a,$id,$a,$b)->fetchColumn())
                 throw new DomainException('Dates overlap approved leave in your department or your own pending request. Choose different dates.');
-            query('INSERT INTO requests(owner,start,end,kind) VALUES(?,?,?,?)',$id,$a,$b,$kind);
+            query('INSERT INTO requests(owner,start,end,kind,reason) VALUES(?,?,?,?,?)',$id,$a,$b,$kind,$reason);
             $month=substr($a,0,7);
             $msg='Request sent to HR.';
         } elseif ($me['hr'] && in_array($action,['Approved','Declined'],true)){
@@ -254,7 +265,7 @@ function passwordInput(){
 ?>
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Staff leave · Maju LSK Group</title><link rel="stylesheet" href="leave.css?v=3"><script defer src="leave.js?v=3"></script></head>
+<title>Staff leave · Maju LSK Group</title><link rel="stylesheet" href="leave.css?v=5"><script defer src="leave.js?v=5"></script></head>
 <body><header><nav><strong>MAJU LSK <span> / &nbsp; Staff portal</span></strong>
 <?php if($me): form('logout'); ?><span><?=h($me['name'])?> · <?=$me['hr']?'HR manager':'Staff'?></span> <button class="light">Sign out</button></form><?php endif ?></nav></header>
 <main>
@@ -345,7 +356,8 @@ $rows=query('SELECT requests.*,name,department FROM requests JOIN users ON owner
 <section><h2><?=$title?></h2>
 <?php if(!$rows) echo '<p>'.($review?'No requests waiting for review.':'No requests yet.').'</p>';
 foreach($rows as $r): ?>
-<div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?> – <?=date('j M Y',strtotime($r['end']))?><br><?=workingDays($r['start'],$r['end'])?> working day(s)</div>
+<div class="row"><div><strong><?=$review?h($r['name']).' · '.h($r['department']).' · ':''?><?=h($r['kind'])?></strong><br><?=date('j M Y',strtotime($r['start']))?> – <?=date('j M Y',strtotime($r['end']))?><br><?=workingDays($r['start'],$r['end'])?> working day(s)
+<?php if ($r['reason']!==null): ?><div class="reason"><strong>Reason</strong><br><?=h($r['reason'])?></div><?php endif ?></div>
 <?php if($review): ?>
 <form method="post"><input type="hidden" name="token" value="<?=$_SESSION['token']?>"><input type="hidden" name="request" value="<?=$r['id']?>"><button name="action" value="Approved">Approve</button> <button class="light" name="action" value="Declined">Decline</button></form>
 <?php else: ?><mark class="<?=$r['status']?>"><?=$r['status']?></mark><?php endif ?></div>
@@ -355,6 +367,8 @@ foreach($rows as $r): ?>
 <label>Leave type<select name="kind"><?php foreach($kinds as $k) echo "<option>$k</option>";?></select></label>
 <label>First day<input type="date" name="start" min="<?=$today?>" required></label>
 <label>Last day<input type="date" name="end" min="<?=$today?>" required></label>
+<label>Reason for leave (required)<textarea name="reason" rows="3" maxlength="1000" required aria-describedby="reason-help"></textarea></label>
+<p id="reason-help">Only you and HR can see this. A brief explanation is enough.</p>
 <output id="count" data-holidays="<?=h(json_encode(array_keys($holidays)))?>"></output><button>Send request →</button></form></section>
 <?php if($me['hr']): ?><section><h2>Public holidays</h2><p>Brunei holidays are added automatically. Only Sundays move to Monday. Saving an existing working date changes its holiday name.</p>
 <?php $status=query('SELECT * FROM feed_status')->fetch(); ?>

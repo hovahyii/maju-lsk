@@ -27,3 +27,7 @@ function previewDays() {
 startDay?.addEventListener('change', previewDays);
 endDay?.addEventListener('change', previewDays);
 document.querySelectorAll('[data-date]').forEach(day => day.addEventListener('click', previewDays));
+const reason = document.querySelector('textarea[name="reason"]');
+reason?.addEventListener('input', () => {
+  reason.setCustomValidity(/[^\p{Z}\p{C}]/u.test(reason.value) ? '' : 'Enter a reason for leave.');
+});

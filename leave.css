@@ -46,3 +46,6 @@ section details{padding:14px;margin:10px 0 0;box-shadow:none}
 .grid button.holiday span{color:inherit}
 output:not(:empty){display:block;font-weight:600;color:#20574e;margin:12px 0}
 aside p{overflow-wrap:anywhere}
+textarea{display:block;width:100%;margin-top:6px;border:1px solid #ced7e1;border-radius:8px;padding:9px 13px;font:inherit;font-weight:400;color:inherit;resize:vertical}
+.reason{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
+.row>div{min-width:0;max-width:100%}

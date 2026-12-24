@@ -1,0 +1,48 @@
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f9;color:#162844;font:15px/1.5 system-ui,sans-serif}
+header{background:#142944;color:white;border-top:4px solid #e94445}
+main,nav{width:min(1160px,94%);margin:auto}
+nav,.bar,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+nav,.row{justify-content:space-between;padding:16px 0}
+nav strong{letter-spacing:1px}nav span{font-weight:400;color:#dee6ef;letter-spacing:0;margin-right:8px}
+main{padding:38px 0}
+small{color:#bc303b;letter-spacing:2px;font-weight:750}
+h1{font-size:clamp(30px,4vw,40px);letter-spacing:-1.5px;margin:0 0 24px}
+h2{margin:0 auto 0 0;font-size:21px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 322px;gap:22px}
+section,details{padding:24px;background:white;border:1px solid #dfe5ec;border-radius:16px;box-shadow:0 4px 14px #16284405;margin-bottom:18px}
+.login{max-width:410px;margin:7vh auto;padding:36px;border-top:4px solid #da3943}
+summary,label{font-weight:600;font-size:14px}summary,button{cursor:pointer}
+label{display:block;margin:16px 0}
+input,select,button,a{font:inherit;color:inherit;border-radius:8px;border:1px solid #ced7e1;background:white;padding:9px 13px}
+input,select{display:block;width:100%;min-width:0;margin-top:6px;font-weight:400}
+button{background:#18385e;color:white;border-color:transparent;font-weight:600}
+aside button,.login button{width:100%;padding:12px}
+.light,a{background:#f5f7fb;color:#203654;text-decoration:none;font-weight:600}
+a{padding:5px 12px}
+button:enabled:hover,a:hover{filter:brightness(.91)}
+p,.row{font-size:14px;color:#576780}
+.row{border-top:1px solid #e6ebf0;margin-top:14px;padding-bottom:0}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:#e5eaf0;gap:1px;margin-top:22px;border:1px solid #e5eaf0;border-radius:10px;overflow:hidden}
+.grid b,.grid div{background:#f5f7fa;color:#586980;text-align:center;font-size:12px;padding:9px 0}
+.grid button{display:flex;flex-direction:column;align-items:flex-start;min-height:86px;border-radius:0;background:white;color:#213853;padding:7px;overflow-wrap:anywhere}
+.grid button:disabled{cursor:default;color:#8491a2}
+.grid .today{box-shadow:inset 0 0 0 2px #de4149}
+.grid span{font-size:12px;margin-top:5px;max-width:100%;text-align:left}
+.grid button.booked,.Approved,.message{background:#ddf5ec;color:#09634c}
+i{display:inline-block;width:10px;height:10px;background:#37aa83;border-radius:50%;margin-right:5px}
+mark,[role=alert]{padding:6px 12px;border-radius:9px;background:#fff1ce;color:#814e00}
+.error,.Declined{color:#ae2431;background:#ffe5e8}
+@media(max-width:850px){.layout{display:flex;flex-direction:column;gap:0}.layout>div{display:contents}.layout section:first-child{order:-2}aside{order:-1}section,details{padding:14px}.grid button{padding:3px;min-height:65px}.grid span{font-size:10px}.bar{gap:5px}a{padding:5px 8px}h2{font-size:18px}main{padding:22px 0}}
+.balances{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.balances div{background:#edf7f4;padding:14px;border-radius:10px;font-size:13px;color:#20574e}
+.balances div+div{background:#eef3fb;color:#29466a}
+.balances strong{display:block;font-size:23px;margin:3px 0}
+section details{padding:14px;margin:10px 0 0;box-shadow:none}
+.grid button:not(.booked) span{color:#526b91}
+@media(max-width:550px){.balances div{padding:9px}.balances strong{font-size:18px}section details{padding:8px}}
+.grid button.sunday{background:#f0f2f6}
+.grid button.holiday{background:#fff0c6;color:#79490a}
+.grid button.holiday span{color:inherit}
+output:not(:empty){display:block;font-weight:600;color:#20574e;margin:12px 0}
+aside p{overflow-wrap:anywhere}

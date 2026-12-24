@@ -23,9 +23,14 @@ function query($sql,...$args){
     $q->execute($args);
     return $q;
 }
+function validateNewPassword(string $password): void {
+    if (strlen($password)>72 || str_contains($password,"\0") || !preg_match('/\A.{8,}\z/us',$password))
+        throw new DomainException('Use at least 8 characters and no more than 72 bytes for your password.');
+}
 function account($name,$login,$password,$hr=0){
-    if (!$name || strlen($name)>80 || !preg_match('/^[a-z0-9@._-]{2,100}$/iD',$login) || strlen($password)<12 || strlen($password)>72)
-        throw new DomainException('Enter a name, a valid username and a password of 12–72 bytes.');
+    validateNewPassword($password);
+    if (!$name || strlen($name)>80 || !preg_match('/^[a-z0-9@._-]{2,100}$/iD',$login))
+        throw new DomainException('Enter a name and a valid username.');
     if (!query('INSERT OR IGNORE INTO users(name,login,hash,hr) VALUES(?,?,?,?)',$name,$login,password_hash($password,PASSWORD_DEFAULT),$hr)->rowCount())
         throw new DomainException('That username is taken.');
 }
@@ -223,7 +228,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST'){
             settings(field('employee'),$year);
             $msg='Department and allowance saved.';
         } elseif ($action==='password' && password_verify(field('old'),query('SELECT hash FROM users WHERE id=?',$id)->fetchColumn())){
-            if(strlen($password)<12 || strlen($password)>72) throw new DomainException('Use 12–72 bytes for your password.');
+            validateNewPassword($password);
             query('UPDATE users SET hash=? WHERE id=?',password_hash($password,PASSWORD_DEFAULT),$id);
             $msg='Password updated.';
         } elseif ($me['hr'] && in_array($action,['holiday','removeHoliday'],true)){
@@ -295,7 +300,7 @@ $first=strtotime("$month-01");
 $prev=date('Y-m',strtotime('-1 month',$first));
 $next=date('Y-m',strtotime('+1 month',$first));
 function passwordInput(){
-    echo '<label>New password<input type="password" name="password" minlength="12" maxlength="72" required autocomplete="new-password" placeholder="12 characters minimum"></label>';
+    echo '<label>New password<input type="password" name="password" minlength="8" maxlength="72" required autocomplete="new-password" placeholder="8 characters minimum"></label>';
 }
 ?>
 <!doctype html>

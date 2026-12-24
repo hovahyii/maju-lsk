@@ -4,7 +4,7 @@ The existing cPanel deployment copies leave.php, leave.css and leave.js into pub
 
 ## First sign-in
 
-After deploying, open cPanel Terminal as the hosting account. Run these Bash commands, replacing the example name and username. Use a unique 12–72 byte password.
+After deploying, open cPanel Terminal as the hosting account. Run these Bash commands, replacing the example name and username. Use a unique password with at least 8 characters and at most 72 bytes.
 
 ```bash
 cd /home/majul764/public_html
